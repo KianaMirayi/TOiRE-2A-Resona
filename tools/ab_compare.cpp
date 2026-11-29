@@ -1,4 +1,4 @@
-// ab_compare.cpp: run the desktop LA2ACompressor and the Resona port side by side.
+﻿// ab_compare.cpp: run the desktop LA2ACompressor and the Resona port side by side.
 //
 // This file is not part of the pack. It exists to answer one question before anything is
 // installed on a Box: does the port compute the same numbers as the plugin it came from?
@@ -515,6 +515,57 @@ void r37Scan()
                     (double)with, (double)without, (double)(with - without));
     }
 }
+// ---- does throwing BYPASS click? ------------------------------------------------------
+// Throw the switch twice on a steady tone and look at the largest sample-to-sample jump,
+// against the same run that never toggles. A hard switch would show as a jump far above
+// the tone's own slope.
+void bypassTest()
+{
+    std::printf("\nbypass: largest sample-to-sample jump, 1 kHz tone, PEAK 66 GAIN 36\n");
+
+    const int n = 48000 * 2;
+    std::vector<float> in(n);
+    for (int i = 0; i < n; ++i) {
+        in[i] = 0.5f * (float)std::sin(2.0 * 3.141592653589793 * (double)i * 1000.0 / 48000.0);
+    }
+
+    auto run = [&](bool toggle, const char *label) {
+        Dsp d;
+        std::memset(&d, 0, sizeof(d));
+        dsp_init(d);
+        dsp_param(d, P_PEAK, 66.0f);
+        dsp_param(d, P_GAIN, 36.0f);
+        dsp_param(d, P_IN_TRIM, 0.0f);
+
+        std::vector<float> out(n, 0.0f);
+        for (int off = 0; off < n; off += 64) {
+            if (toggle && off == 48000) dsp_param(d, P_BYPASS, 1.0f);
+            if (toggle && off == 72000) dsp_param(d, P_BYPASS, 0.0f);
+            const int k = (n - off < 64) ? n - off : 64;
+            dsp_process(d, in.data() + off, out.data() + off, (uint32_t)k);
+        }
+
+        double worst = 0.0;
+        int at = 0;
+        for (int i = 4800; i < n; ++i) {  // skip the first 0.1 s: the unit's own settling
+            const double j = std::fabs((double)out[i] - (double)out[i - 1]);
+            if (j > worst) { worst = j; at = i; }
+        }
+        std::printf("  %-22s max jump %.5f at %.3f s\n", label, worst, (double)at / 48000.0);
+    };
+
+    double drySlope = 0.0;
+    for (int i = 1; i < n; ++i) {
+        const double j = std::fabs((double)in[i] - (double)in[i - 1]);
+        if (j > drySlope) drySlope = j;
+    }
+    std::printf("  the dry tone's own steepest step is %.5f; a number at or below that is smooth\n",
+                drySlope);
+
+    run(false, "no switch (baseline)");
+    run(true, "bypass on, then off");
+}
+
 void silenceTest()
 {
     std::printf("\noutput with nothing played: trim 15 dB, PEAK 30, GAIN 30, 1 s\n");
@@ -643,5 +694,8 @@ int main()
     curveScan();
     aliasScan();
     r37Scan();
+    bypassTest();
     return 0;
 }
+
+

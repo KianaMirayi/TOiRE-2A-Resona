@@ -49,6 +49,7 @@ struct Dsp {
     float meterS2;
     float vuDb;        // what the screen shows
     uint32_t bypass;
+    float bypassAmount;  // 0 = fully processed, 1 = fully dry; faded, never switched
 };
 
 void dsp_init(Dsp &d);                                  // once, when the module loads

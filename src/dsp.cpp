@@ -65,6 +65,12 @@ constexpr float kSoftDb  = 2.0f;
 constexpr float kMeterAtkSec = 0.029f;
 constexpr float kMeterRelSec = 0.069f;
 
+// Bypass is a fade, not a switch. Cutting straight to dry steps the output by the whole net
+// gain of the unit, which is a pop; at high GAIN that is a dozen dB or more. The time is
+// fixed in seconds rather than in blocks, so the fade does not change with the Box's block
+// size. Steady state is exact: at either end the mix is a multiply by one and zero.
+constexpr float kFadeSec = 0.020f;
+
 // Gain dial 0..100 -> make-up dB: 14 measured points from the UAD LA-2A.
 constexpr int kGainPts = 14;
 const float kGainDial[kGainPts] = {0.0f, 5.0f, 10.0f, 15.0f, 20.0f, 25.0f, 30.0f,
@@ -252,6 +258,8 @@ void dsp_reset(Dsp &d)
     d.meterS1 = 0.0f;
     d.meterS2 = 0.0f;
     d.vuDb = 0.0f;
+    // Snap the fade to where the switch already is: a reset must not itself be a transition.
+    d.bypassAmount = d.bypass != 0u ? 1.0f : 0.0f;
 }
 
 void dsp_param(Dsp &d, uint32_t index, float value)
@@ -276,20 +284,16 @@ void dsp_param(Dsp &d, uint32_t index, float value)
 
 void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
 {
-    if (d.bypass != 0u) {
-        for (uint32_t i = 0; i < frames; ++i) {
-            out[i] = in[i];
-        }
-        d.inputGain = d.targetInputGain;
-        d.peakDrive = d.targetPeakDrive;
-        d.makeupGain = d.targetMakeupGain;
-        updateMeter(d, 0.0f, frames);
-        return;
-    }
-
     if (frames == 0u) {
         return;
     }
+
+    // Bypass: keep processing while the fade runs, so the detector and the DC blocker are
+    // fresh when the fade ends. Cutting the work out entirely would leave stale state and
+    // the release from bypass would click instead of the entry into it.
+    const float target = d.bypass != 0u ? 1.0f : 0.0f;
+    const bool crossfading = (d.bypassAmount > 0.0f) || (target > 0.0f);
+    const float stepBypass = crossfading ? (1.0f / (kFadeSec * kRate)) : 0.0f;
 
     float blockGr = 0.0f;
 
@@ -324,7 +328,10 @@ void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
         // how much the unit compresses.
         updateSidechain(d, d.feedback);
 
-        const float gain = in[i] * d.inputGain * d.currentGain;
+        // Read the dry sample first: in[] and out[] may be the same buffer.
+        const float dry = in[i];
+
+        const float gain = dry * d.inputGain * d.currentGain;
         float y = gain * d.makeupGain;
 
         if (!finitef(y)) {
@@ -360,7 +367,15 @@ void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
         d.dcPrev = sat;
         y = d.dcState;
 
-        out[i] = y;
+        // Crossfade to dry, or hand the processed sample straight through. At either end of
+        // the fade this is an exact multiply by one, so steady state is unchanged.
+        if (crossfading) {
+            const float dir = d.bypass != 0u ? stepBypass : -stepBypass;
+            d.bypassAmount = clampf(d.bypassAmount + dir, 0.0f, 1.0f);
+            out[i] = y * (1.0f - d.bypassAmount) + dry * d.bypassAmount;
+        } else {
+            out[i] = y;
+        }
         d.feedback = gain;
 
         if (d.lastGrDb < blockGr) {
@@ -374,6 +389,12 @@ void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
     d.inputGain = d.targetInputGain;
     d.peakDrive = d.targetPeakDrive;
     d.makeupGain = d.targetMakeupGain;
+
+    // The needle follows the fade out, so pressing BYPASS reads as the unit letting go
+    // rather than as a meter that keeps twitching behind a dry signal.
+    if (crossfading) {
+        blockGr *= (1.0f - d.bypassAmount);
+    }
 
     updateMeter(d, blockGr, frames);
 }
