@@ -8,3 +8,6 @@
 
 # The Flow page writes this from the graph; an empty one must never overwrite the DSP.
 flow.json
+
+# Measurement and comparison helpers stay off the repo.
+tools/
