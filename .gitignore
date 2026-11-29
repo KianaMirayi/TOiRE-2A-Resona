@@ -1,0 +1,10 @@
+﻿build/
+.resona-sdk-staging/
+.resona-sdk-backup/
+.resona-sdk-lock-*
+
+# Notes and guides are developed on the side; the repo carries the pack itself.
+*.md
+
+# The Flow page writes this from the graph; an empty one must never overwrite the DSP.
+flow.json
