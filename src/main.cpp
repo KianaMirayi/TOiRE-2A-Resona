@@ -82,7 +82,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "com.livtra.toire-2a", "TOiRE-2A", "1.0.0",
+    "com.livtra.toire-2a", "TOiRE-2A", "1.0.1",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,
