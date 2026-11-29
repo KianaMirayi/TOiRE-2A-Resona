@@ -266,11 +266,12 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
     resona_fmt_value(buf, 10, s.value[P_GAIN], 0);
     text_at(ui, lx[1], 145, 2, kCream, buf);
 
-    // A trim always carries its sign: +12 and -12 must never look alike.
+    // A trim carries its sign, and a decimal: the step is half a dB, so rounding to whole
+    // numbers would make 4.5 and 5.0 read the same.
     {
         char num[12];
         int n = 0;
-        resona_fmt_value(num, 12, s.value[P_IN_TRIM], 0);
+        resona_fmt_value(num, 12, s.value[P_IN_TRIM], 1);
         if (num[0] != '-' && s.value[P_IN_TRIM] > 0.0f) {
             buf[n++] = '+';  // a positive trim reads best with its sign; zero does not
         }
