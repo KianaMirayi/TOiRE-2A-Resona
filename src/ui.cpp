@@ -67,18 +67,10 @@ int put_num(char *dst, int at, float v, int decimals)
     return at;
 }
 
-// Where a reading sits on the scale: 0 is the left end, 1 is the right end.
-//
-// The two modes read in opposite directions, and that is not a mistake: a gain-reduction
-// meter rests at the right and deflects left as it compresses, while a level meter rests at
-// the left and deflects right as it gets louder.
-float normForDb(const Dsp &d, float db)
-{
-    if (d.meterMode == 0u) {
-        return 1.0f - clampf(-db / 20.0f, 0.0f, 1.0f);
-    }
-    return clampf((db + 20.0f) / 23.0f, 0.0f, 1.0f);  // 0 VU sits at -18 dBFS
-}
+// Where a reading sits on the scale: 0 is the left end, 1 is the right end. A gain-reduction
+// meter rests at the right and deflects left as it compresses — the opposite of a level
+// meter, which is why this reads the way it does.
+float normForDb(float db) { return 1.0f - clampf(-db / 20.0f, 0.0f, 1.0f); }
 
 void needlePoint(float norm, float reach, int32_t &x, int32_t &y)
 {
@@ -88,11 +80,11 @@ void needlePoint(float norm, float reach, int32_t &x, int32_t &y)
     y = kCy - (int32_t)(reach * (float)kRy * resona_cosf(r));
 }
 
-// One detent of CUSTOMIZE for a parameter: switches step by one, IN TRIM by half a dB (the
-// same step the parameter declares), and the rest by a fiftieth of their range.
+// One detent of CUSTOMIZE for a parameter: the switch steps by one, IN TRIM by half a dB
+// (the same step the parameter declares), and the dials by a fiftieth of their range.
 float stepFor(uint32_t i)
 {
-    if (i == P_MTR_MODE || i == P_BYPASS) {
+    if (i == P_BYPASS) {
         return 1.0f;
     }
     if (i == P_IN_TRIM) {
@@ -132,10 +124,6 @@ int toggle(Screen &s)
     const uint32_t i = s.sel;
     if (i == P_BYPASS) {
         s.value[i] = s.value[i] >= 0.5f ? 0.0f : 1.0f;
-        return (int)i;
-    }
-    if (i == P_MTR_MODE) {
-        s.value[i] = s.value[i] >= 1.5f ? 0.0f : s.value[i] + 1.0f;
         return (int)i;
     }
     return -1;  // a click does nothing on a continuous control
@@ -223,24 +211,15 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
     resona_ui_dots(ui, kCx, kCy, kRx, kRy, kArcStart, kArcSweep, 41, 41, 1, kDim);
     resona_ui_dots(ui, kCx, kCy, kRx, kRy, kArcStart, kArcSweep, 9, 9, 2, kCream);
 
-    // Scale numbers, placed at the reading they name rather than at even angles.
-    // In GR mode the readings are negative (0 down to -20), so the marks are too.
-    if (d.meterMode == 0u) {
+    // Scale numbers, placed at the reading they name rather than at even angles. The
+    // readings are negative (0 down to -20), so the marks are too.
+    {
         static const float kDb[4] = {0.0f, -5.0f, -10.0f, -20.0f};
         static const char *const kLabel[4] = {"0", "5", "10", "20"};
         for (uint32_t i = 0; i < 4u; ++i) {
             int32_t x = 0;
             int32_t y = 0;
-            needlePoint(normForDb(d, kDb[i]), 1.20f, x, y);
-            text_centred(ui, x, y - 3, 1, kMark, kLabel[i]);
-        }
-    } else {
-        static const float kDb[4] = {-20.0f, -12.0f, 0.0f, 3.0f};
-        static const char *const kLabel[4] = {"-20", "-12", "0", "+3"};
-        for (uint32_t i = 0; i < 4u; ++i) {
-            int32_t x = 0;
-            int32_t y = 0;
-            needlePoint(normForDb(d, kDb[i]), 1.20f, x, y);
+            needlePoint(normForDb(kDb[i]), 1.20f, x, y);
             text_centred(ui, x, y - 3, 1, kMark, kLabel[i]);
         }
     }
@@ -248,7 +227,7 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
     {
         int32_t nx = kCx;
         int32_t ny = kCy;
-        needlePoint(normForDb(d, d.vuDb), 0.94f, nx, ny);
+        needlePoint(normForDb(d.vuDb), 0.94f, nx, ny);
         resona_ui_line(ui, kCx, kCy, nx, ny, kAmber);
         resona_ui_line(ui, kCx + 1, kCy, nx + 1, ny, kAmber);  // reads as a pointer, not a hair
         resona_ui_ellipse_fill(ui, kCx, kCy, 3, 3, kCream);
@@ -259,7 +238,7 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
     text_at(ui, lx[0], 136, 1, s.sel == (uint32_t)P_PEAK ? kAmber : kDim, "PEAK");
     text_at(ui, lx[1], 136, 1, s.sel == (uint32_t)P_GAIN ? kAmber : kDim, "GAIN");
     text_at(ui, lx[2], 136, 1, s.sel == (uint32_t)P_IN_TRIM ? kAmber : kDim, "TRIM");
-    text_at(ui, lx[3], 136, 1, kDim, d.meterMode == 0u ? "GR" : "LEVEL");
+    text_at(ui, lx[3], 136, 1, kDim, "GR");
 
     resona_fmt_value(buf, 10, s.value[P_PEAK], 0);
     text_at(ui, lx[0], 145, 2, kCream, buf);
@@ -282,12 +261,10 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
         text_at(ui, lx[2], 145, 2, kCream, buf);
     }
 
-    // The reading is shown clamped to what the scale can express: with no signal the level
+    // The reading is shown clamped to what the scale can express: with no signal the
     // ballistics sit far below the left end, and "-84.0" would only look like a fault.
     {
-        const float shown = d.meterMode == 0u ? clampf(d.vuDb, -20.0f, 0.0f)
-                                              : clampf(d.vuDb, -20.0f, 60.0f);
-        resona_fmt_value(buf, 10, shown, 1);
+        resona_fmt_value(buf, 10, clampf(d.vuDb, -20.0f, 0.0f), 1);
         text_at(ui, lx[3], 145, 2, kAmber, buf);
     }
 
@@ -309,11 +286,9 @@ void screen_draw(const Screen &s, const Dsp &d, const resona_ui *ui)
         text_at(ui, 10, 164, 1, kCream, buf);
     }
 
-    {
-        const char *mode = d.meterMode == 0u ? "GR" : (d.meterMode == 1u ? "LEVEL +10" : "LEVEL +4");
-        text_right(ui, w - 10, 164, 1, d.bypass != 0u ? kDim : kAmber, mode);
-        if (d.bypass != 0u) {
-            text_right(ui, w - 78, 164, 1, kDim, "BYPASS");
-        }
+    // The only state worth calling out at the bottom right is bypass: with one meter range
+    // there is no mode to report.
+    if (d.bypass != 0u) {
+        text_right(ui, w - 10, 164, 1, kDim, "BYPASS");
     }
 }

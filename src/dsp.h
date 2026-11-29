@@ -45,12 +45,9 @@ struct Dsp {
     float feedback;
 
     // ---- Meter (the VU ballistic lives here because ui_draw must only read) ----
-    float outPeak;
     float meterS1;
     float meterS2;
-    float meterPeakDb;
     float vuDb;        // what the screen shows
-    uint32_t meterMode;
     uint32_t bypass;
 };
 

@@ -1,16 +1,18 @@
-// dsp.cpp: the sound �?a feedback optical compressor, ported from TOiRE-2A's desktop build.
+// dsp.cpp: the sound -- a feedback optical compressor, ported from TOiRE-2A's desktop build.
 //
 // The structure is the LA-2A's, not a generic compressor's:
 //
-//   in ──�?· ──�?gain ──�?make-up ──�?saturation ──�?DC block ──�?out
-//          �?     �?//          �?  光敏电阻分压 (currentGain)
-//          �?     �?//          └──�?侧链 �?上一采样点的"增益衰减后、makeup 之前"信号   (feed-back)
+//   in --+--> divider --> make-up --> saturation --> DC block --> out
+//        |                 ^
+//        |        T4 photoresistor (currentGain)
+//        |                 ^
+//        +--> sidechain <--+ previous sample after gain reduction, before make-up (feed-back)
 //
 // Porting rules that were kept on purpose:
 //   * every constant is the measured one; none was re-fitted for the Box;
 //   * the sample rate is the Box's 48 kHz, which is what the constants were fitted at;
 //   * resona_* replaces std::* one for one, so the desktop and the Box compute the same
-//     numbers (this pass is deliberately unoptimised �?see DEVELOPING.md).
+//     numbers.
 //
 // Two things differ from the desktop build, both on purpose:
 //   1. `feedback` lives in Dsp instead of being a local of process(). It was re-zeroed at
@@ -201,15 +203,7 @@ void updateMeter(Dsp &d, float blockGr, uint32_t frames)
     const float a = 1.0f - resona_expf(-blockSec / tau);
     d.meterS1 += (blockGr - d.meterS1) * a;
     d.meterS2 += (d.meterS1 - d.meterS2) * a;
-
-    const float pkDb = d.outPeak > 1.58e-5f ? 6.0205999f * resona_log2f(d.outPeak) : -96.0f;
-    const float aPk = 1.0f - resona_expf(-blockSec / 0.4f);
-    d.meterPeakDb += (pkDb - d.meterPeakDb) * aPk;
-
-    // 0 = gain reduction; the two output ranges are 6 dB apart, 0 VU at -18 dBFS.
-    d.vuDb = d.meterMode == 0u
-                 ? d.meterS2
-                 : d.meterPeakDb + (d.meterMode == 1u ? 12.0f : 18.0f);
+    d.vuDb = d.meterS2;
 }
 
 }  // namespace
@@ -230,8 +224,6 @@ void dsp_init(Dsp &d)
     d.scB0[2] = 0.916537735f; d.scB1[2] = -0.625363503f; d.scB2[2] = 0.233812766f;
     d.scA1[2] = -0.747016138f; d.scA2[2] = 0.272003136f;
 
-
-    d.meterMode = 0u;
     d.bypass = 0u;
     d.targetPeakDrive = resona_db_to_lin(dialToPeakDb(kParams[P_PEAK].def));
     d.targetMakeupGain = resona_db_to_lin(dialToGainDb(kParams[P_GAIN].def));
@@ -257,10 +249,8 @@ void dsp_reset(Dsp &d)
     d.dcState = 0.0f;
     d.dcPrev = 0.0f;
     d.feedback = 0.0f;
-    d.outPeak = 0.0f;
     d.meterS1 = 0.0f;
     d.meterS2 = 0.0f;
-    d.meterPeakDb = -96.0f;
     d.vuDb = 0.0f;
 }
 
@@ -275,10 +265,6 @@ void dsp_param(Dsp &d, uint32_t index, float value)
         break;
     case P_IN_TRIM:
         d.targetInputGain = resona_db_to_lin(value);
-        break;
-
-    case P_MTR_MODE:
-        d.meterMode = (uint32_t)(value + 0.5f);
         break;
     case P_BYPASS:
         d.bypass = value >= 0.5f ? 1u : 0u;
@@ -305,7 +291,6 @@ void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
         return;
     }
 
-    d.outPeak = 0.0f;
     float blockGr = 0.0f;
 
     // Gain changes are ramped across the block, not stepped. A step in a gain is a
@@ -378,10 +363,6 @@ void dsp_process(Dsp &d, const float *in, float *out, uint32_t frames)
         out[i] = y;
         d.feedback = gain;
 
-        const float a = resona_fabsf(y);
-        if (a > d.outPeak) {
-            d.outPeak = a;
-        }
         if (d.lastGrDb < blockGr) {
             blockGr = d.lastGrDb;
         }
